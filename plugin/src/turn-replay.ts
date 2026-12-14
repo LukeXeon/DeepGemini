@@ -10,6 +10,7 @@ export interface ReplayEnvelopeContext {
   systemHash?: string
   lastAnchor?: string
   compactionHash?: string
+  account?: string
 }
 
 export function buildReplayEnvelope(
@@ -27,6 +28,7 @@ export function buildReplayEnvelope(
       ...(ctx.systemHash ? { systemHash: ctx.systemHash } : {}),
       ...(anchor ? { lastSyncedAnchor: anchor } : {}),
       ...(ctx.compactionHash ? { compactionHash: ctx.compactionHash } : {}),
+      ...(ctx.account ? { account: ctx.account } : {}),
     },
   }
 }

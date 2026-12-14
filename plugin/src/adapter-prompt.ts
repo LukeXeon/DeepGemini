@@ -64,6 +64,7 @@ export interface GeminiReplayState {
   systemHash?: string
   lastSyncedAnchor?: string
   compactionHash?: string
+  account?: string
 }
 
 export function isGeminiReplayState(v: unknown): v is GeminiReplayState {

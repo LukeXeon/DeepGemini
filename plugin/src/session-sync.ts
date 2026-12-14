@@ -25,11 +25,20 @@ let syncTmpSeq = 0
 
 interface PersistedSyncStore {
   version: typeof SYNC_STORE_VERSION
+  activeAccount?: string
   sync: Record<string, GeminiReplayState>
   delivered: Record<string, number>
   deliveredCompaction?: Record<string, string>
   deletedChats: string[]
   sessionContexts?: Record<string, SessionContextSnapshot>
+  accountBuckets?: Record<string, AccountSyncBucket>
+}
+
+interface AccountSyncBucket {
+  sync: Record<string, GeminiReplayState>
+  delivered: Record<string, number>
+  deliveredCompaction?: Record<string, string>
+  deletedChats: string[]
 }
 
 /**
@@ -44,6 +53,8 @@ export class SessionSyncStore {
   private readonly deletedChatIds = new Set<string>()
   private readonly chatSystemParagraphs = new Map<string, Set<string>>()
   private readonly sessionContexts = new Map<string, SessionContextSnapshot>()
+  private activeAccount: string | null = null
+  private readonly accountBuckets = new Map<string, AccountSyncBucket>()
   private persistTimer: ReturnType<typeof setTimeout> | null = null
   private dirty = false
 
@@ -60,6 +71,16 @@ export class SessionSyncStore {
       const raw = readFileSync(this.syncStatePath, 'utf8')
       const parsed = JSON.parse(raw) as Partial<PersistedSyncStore>
       if (!parsed || typeof parsed !== 'object' || parsed.version !== SYNC_STORE_VERSION) return
+      if (typeof parsed.activeAccount === 'string' && parsed.activeAccount.trim().length > 0) {
+        this.activeAccount = parsed.activeAccount.trim()
+      }
+      if (parsed.accountBuckets && typeof parsed.accountBuckets === 'object') {
+        for (const [acct, bucket] of Object.entries(parsed.accountBuckets)) {
+          const trimmed = acct.trim()
+          if (!trimmed || trimmed === this.activeAccount || !bucket || typeof bucket !== 'object') continue
+          this.accountBuckets.set(trimmed, this.sanitizeBucket(bucket))
+        }
+      }
       if (Array.isArray(parsed.deletedChats)) {
         for (const cid of parsed.deletedChats.slice(-MAX_SYNC_SESSIONS)) {
           if (typeof cid === 'string' && cid.length > 0) {
@@ -113,12 +134,16 @@ export class SessionSyncStore {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       const payload: PersistedSyncStore = {
         version: SYNC_STORE_VERSION,
+        ...(this.activeAccount ? { activeAccount: this.activeAccount } : {}),
         sync: Object.fromEntries(this.sessionSyncState.entries()),
         delivered: Object.fromEntries(this.sessionDelivered.entries()),
         deliveredCompaction: Object.fromEntries(this.sessionDeliveredCompaction.entries()),
         deletedChats: [...this.deletedChatIds].slice(-MAX_SYNC_SESSIONS),
         ...(this.sessionContexts.size > 0
           ? { sessionContexts: Object.fromEntries(this.sessionContexts.entries()) }
+          : {}),
+        ...(this.accountBuckets.size > 0
+          ? { accountBuckets: Object.fromEntries(this.accountBuckets.entries()) }
           : {}),
       }
       tmp = `${this.syncStatePath}.tmp.${process.pid}.${++syncTmpSeq}.${randomBytes(4).toString('hex')}`
@@ -159,6 +184,112 @@ export class SessionSyncStore {
     if (this.dirty) {
       this.persist()
     }
+  }
+
+  private sanitizeBucket(raw: Partial<AccountSyncBucket>): AccountSyncBucket {
+    const deletedChats: string[] = []
+    const deletedSet = new Set<string>()
+    if (Array.isArray(raw.deletedChats)) {
+      for (const cid of raw.deletedChats.slice(-MAX_SYNC_SESSIONS)) {
+        if (typeof cid === 'string' && cid.length > 0 && !deletedSet.has(cid)) {
+          deletedSet.add(cid)
+          deletedChats.push(cid)
+        }
+      }
+    }
+    const sync: Record<string, GeminiReplayState> = {}
+    if (raw.sync && typeof raw.sync === 'object') {
+      for (const [sid, state] of Object.entries(raw.sync).slice(-MAX_SYNC_SESSIONS)) {
+        if (sid && isGeminiReplayState(state) && !deletedSet.has(state.geminiChatId)) {
+          sync[sid] = state
+        }
+      }
+    }
+    const delivered: Record<string, number> = {}
+    const deliveredCompaction: Record<string, string> = {}
+    if (raw.delivered && typeof raw.delivered === 'object') {
+      for (const [sid, wm] of Object.entries(raw.delivered).slice(-MAX_SYNC_SESSIONS)) {
+        if (sid && typeof wm === 'number' && wm > 0) {
+          delivered[sid] = wm
+          const hash = raw.deliveredCompaction && typeof raw.deliveredCompaction === 'object'
+            ? raw.deliveredCompaction[sid]
+            : undefined
+          if (typeof hash === 'string' && hash.length > 0) {
+            deliveredCompaction[sid] = hash
+          }
+        }
+      }
+    }
+    return { sync, delivered, deliveredCompaction, deletedChats }
+  }
+
+  private snapshotCurrentBucket(): AccountSyncBucket {
+    return {
+      sync: Object.fromEntries(this.sessionSyncState.entries()),
+      delivered: Object.fromEntries(this.sessionDelivered.entries()),
+      deliveredCompaction: Object.fromEntries(this.sessionDeliveredCompaction.entries()),
+      deletedChats: [...this.deletedChatIds].slice(-MAX_SYNC_SESSIONS),
+    }
+  }
+
+  private applyBucket(bucket: AccountSyncBucket | undefined): void {
+    this.sessionSyncState.clear()
+    this.sessionDelivered.clear()
+    this.sessionDeliveredCompaction.clear()
+    this.deletedChatIds.clear()
+    this.chatSystemParagraphs.clear()
+    if (!bucket) return
+    for (const cid of bucket.deletedChats) {
+      this.deletedChatIds.add(cid)
+    }
+    for (const [sid, state] of Object.entries(bucket.sync)) {
+      if (!this.deletedChatIds.has(state.geminiChatId)) {
+        this.sessionSyncState.set(sid, state)
+      }
+    }
+    for (const [sid, wm] of Object.entries(bucket.delivered)) {
+      this.sessionDelivered.set(sid, wm)
+      const hash = bucket.deliveredCompaction?.[sid]
+      if (hash) this.sessionDeliveredCompaction.set(sid, hash)
+    }
+  }
+
+  getActiveAccount(): string | null {
+    return this.activeAccount
+  }
+
+  private isChatOwnedByOtherAccount(chatId: string): boolean {
+    if (!chatId) return false
+    for (const [acct, bucket] of this.accountBuckets.entries()) {
+      if (acct === this.activeAccount) continue
+      if (bucket.deletedChats.includes(chatId)) return true
+      for (const state of Object.values(bucket.sync)) {
+        if (state.geminiChatId === chatId) return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * Switches the active Gemini local account alias, isolating per-account chat bindings
+   * while preserving each account's bindings so switching back restores them seamlessly.
+   */
+  setActiveAccount(account: string | null | undefined): boolean {
+    const normalized = typeof account === 'string' ? account.trim() : ''
+    if (!normalized) return false
+    if (this.activeAccount === normalized) return false
+    if (this.activeAccount === null) {
+      this.activeAccount = normalized
+      this.schedulePersist()
+      return false
+    }
+    this.accountBuckets.set(this.activeAccount, this.snapshotCurrentBucket())
+    const nextBucket = this.accountBuckets.get(normalized)
+    this.accountBuckets.delete(normalized)
+    this.applyBucket(nextBucket)
+    this.activeAccount = normalized
+    this.schedulePersist()
+    return true
   }
 
   isDeletedChat(chatId: string): boolean {
@@ -436,7 +567,16 @@ export class SessionSyncStore {
   ): { replay: GeminiReplayState | undefined; deliveredCount: number } {
     const hasCompaction = messages.some(isCompactionCheckpointMessage)
     const currentCompactionHash = hasCompaction ? computeLatestCompactionHash(messages) : undefined
-    const rawPersisted = findLastReplayState(messages, sid)
+    const foundPersisted = findLastReplayState(messages, sid)
+    const belongsToOtherAccount = Boolean(
+      foundPersisted
+      && this.activeAccount
+      && (
+        (foundPersisted.account && foundPersisted.account !== this.activeAccount)
+        || this.isChatOwnedByOtherAccount(foundPersisted.geminiChatId)
+      ),
+    )
+    const rawPersisted = belongsToOtherAccount ? undefined : foundPersisted
     let deliveredCount = 0
     if (
       rawPersisted

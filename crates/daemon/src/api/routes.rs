@@ -66,11 +66,13 @@ async fn dispatch_xpc_request(st: Arc<AppState>, req: XpcRequest) -> Result<Vec<
             };
             let mcp_peer_registered = st.has_registered_mcp_peer(req.peer_id);
             let mcp_owner_active = st.has_any_registered_mcp_peer();
+            let active_account = st.status.lock().active_account.clone();
             encode_json(&json!({
                 "ok": true,
                 "resetEpoch": reset_epoch,
                 "mcpPeerRegistered": mcp_peer_registered,
                 "mcpOwnerActive": mcp_owner_active,
+                "activeAccount": active_account,
             }))
         }
         "telemetry_reset" => {

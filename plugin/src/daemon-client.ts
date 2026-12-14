@@ -76,6 +76,7 @@ export interface GeminiStatus {
   models: string[]
   currentModel: string | null
   quota: string
+  activeAccount?: string | null
   accountTier?: string | null
   quotaDetails?: QuotaDetails | null
   chats?: ChatSummary[]
@@ -382,12 +383,14 @@ export class DaemonClient {
     resetEpoch?: number
     mcpPeerRegistered?: boolean
     mcpOwnerActive?: boolean
+    activeAccount?: string | null
   } | undefined> {
     try {
       return await this.callJson<{
         resetEpoch?: number
         mcpPeerRegistered?: boolean
         mcpOwnerActive?: boolean
+        activeAccount?: string | null
       }>('telemetry', payload, undefined, 5_000)
     } catch {
       return undefined

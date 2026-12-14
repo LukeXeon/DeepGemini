@@ -94,6 +94,7 @@ export function apply(ctx: DshContext, rawConfig: PluginConfig = {}): void {
       try {
         const st = await daemon.health(AbortSignal.timeout(1500))
         cachedHealth = { at: now, status: st }
+        adapterRef?.syncActiveAccount(st?.activeAccount)
       } catch {
         cachedHealth = { at: now, status: null }
       }
@@ -111,6 +112,7 @@ export function apply(ctx: DshContext, rawConfig: PluginConfig = {}): void {
       virtualDisplay: st?.virtualDisplay ?? false,
       axTrusted: st?.axTrusted ?? false,
       currentModel: st?.currentModel ?? null,
+      activeAccount: st?.activeAccount ?? null,
       accountTier: st?.accountTier ?? null,
       quota: st?.quota ?? 'unknown',
       quotaPools: st?.quotaDetails?.pools ?? [],
@@ -217,6 +219,7 @@ export function apply(ctx: DshContext, rawConfig: PluginConfig = {}): void {
         ackResetEpoch,
         updatedAt: Date.now(),
       })
+      adapterRef?.syncActiveAccount(res?.activeAccount)
       if (typeof res?.resetEpoch === 'number' && res.resetEpoch > ackResetEpoch) {
         ackResetEpoch = res.resetEpoch
         tokenTracker.reset(ackResetEpoch)

@@ -183,6 +183,11 @@ export class DeepGeminiAdapter {
     return this.syncStore.getAllSyncedBindings()
   }
 
+  /** Switches the active Gemini account bucket when the daemon detects an account change. */
+  syncActiveAccount(account: string | null | undefined): boolean {
+    return this.syncStore.setActiveAccount(account)
+  }
+
   /** Returns the formatted authoritative session context for Gemini cloud-compaction recovery. */
   getRestoredSessionContext(sid: string): string | undefined {
     const snap = this.syncStore.getSessionContext(sid)
@@ -570,6 +575,7 @@ export class DeepGeminiAdapter {
       systemHash: currentSystemHash,
       lastAnchor: currentLastAnchor,
       compactionHash: currentCompactionHash,
+      account: this.syncStore.getActiveAccount() ?? undefined,
     })
 
     const retryWithFreshChat = async (): Promise<boolean> => {

@@ -8,6 +8,7 @@ import {
   SESSION_CONTEXT_TOOL_NAME,
   buildSessionContextToolSchema,
 } from './session-context.js'
+import { sanitizeMcpInputSchema } from './mcp-schema.js'
 
 export interface McpToolSchema {
   name: string
@@ -860,10 +861,8 @@ function decorateToolSchema(
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required: string[]; [key: string]: unknown }
   annotations: { destructiveHint: boolean; readOnlyHint: boolean }
 } {
-  const base = (tool.inputSchema && typeof tool.inputSchema === 'object') ? tool.inputSchema : {}
-  const properties: Record<string, unknown> = (base.properties && typeof base.properties === 'object')
-    ? { ...(base.properties as Record<string, unknown>) }
-    : {}
+  const sanitized = sanitizeMcpInputSchema(tool.inputSchema)
+  const properties: Record<string, unknown> = { ...sanitized.properties }
 
   const limit = opts.blockingLimitMs
   if (BLOCKING_WAIT_TOOLS.has(tool.name) && properties.timeout_ms && typeof properties.timeout_ms === 'object') {
@@ -900,12 +899,8 @@ function decorateToolSchema(
     }
   }
 
-  const existingReq = Array.isArray(base.required)
-    ? base.required.filter((k): k is string => typeof k === 'string')
-    : []
-  const required = [...new Set(['_dsh_sid', '_dsh_turn', ...existingReq])]
+  const required = [...new Set(['_dsh_sid', '_dsh_turn', ...sanitized.required])]
   const inputSchema = {
-    ...base,
     type: 'object' as const,
     properties,
     required,

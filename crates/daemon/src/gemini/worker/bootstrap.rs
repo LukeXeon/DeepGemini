@@ -414,6 +414,7 @@ impl Worker {
     /// MCP config health, and all 12 end-to-end health checks without clicking anything.
     pub(super) fn refresh_passive_snapshot(&mut self) -> bool {
         let now = now_ms();
+        let account_switched = self.sync_active_account();
         let running = self.d.attach();
         let entries = if running && self.d.sel.is_some() {
             self.d.sidebar()
@@ -489,7 +490,8 @@ impl Worker {
         let health = self.build_health_items(running, pane_res.as_ref().ok(), &entries);
         let mcp_cfg = Some(setup::inspect_registration(DEFAULT_SERVER_NAME));
 
-        let changed = self.status.chats != chats
+        let changed = account_switched
+            || self.status.chats != chats
             || self.status.selftest != health
             || self.status.mcp_config != mcp_cfg;
 
@@ -505,6 +507,29 @@ impl Worker {
             return false;
         }
         changed
+    }
+
+    pub(super) fn sync_active_account(&mut self) -> bool {
+        let Some(detected) = super::super::account::detect_active_account_alias() else {
+            return false;
+        };
+        if self.status.active_account.as_deref() == Some(detected.as_str()) {
+            return false;
+        }
+        if let Some(prev) = self.status.active_account.as_deref() {
+            log::info!(
+                "Gemini active account switched ({prev} -> {detected}); resetting account-scoped cache"
+            );
+            self.status.account_tier = None;
+            self.status.quota_details = None;
+            self.cache.dsh_chat_ids.clear();
+            self.quota_dirty = true;
+            self.models_dirty = true;
+        }
+        self.status.active_account = Some(detected.clone());
+        self.cache.active_account = Some(detected);
+        self.persist_cache();
+        true
     }
 
     pub(super) fn handle_login_lost(&mut self) {
@@ -579,7 +604,7 @@ impl Worker {
             "辅助功能权限",
             trusted && !ax::was_api_disabled(),
             if !trusted {
-                "未授权".into()
+                "未授权（若已在辅助功能列表中，请先点 - 删除旧条目再 + 重新添加）".into()
             } else if ax::was_api_disabled() {
                 "AX 服务暂时不可用（kAXErrorAPIDisabled）".into()
             } else {

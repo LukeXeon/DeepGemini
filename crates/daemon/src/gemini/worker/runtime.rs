@@ -46,6 +46,7 @@ impl Worker {
         self.cache.models = self.status.models.clone();
         self.cache.current_model = self.status.current_model.clone();
         self.cache.models_synced_at_ms = self.status.models_synced_at_ms;
+        self.cache.active_account = self.status.active_account.clone();
         self.cache.account_tier = self.status.account_tier.clone();
         self.cache.quota_details = self.status.quota_details.clone();
         self.cache.saved_window_pos = *self.saved_window_pos.lock();

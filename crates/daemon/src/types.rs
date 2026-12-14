@@ -36,6 +36,8 @@ pub struct RuntimeCache {
     pub models: Vec<String>,
     pub current_model: Option<String>,
     pub models_synced_at_ms: Option<i64>,
+    #[serde(default)]
+    pub active_account: Option<String>,
     pub account_tier: Option<String>,
     pub quota_details: Option<QuotaDetails>,
     #[serde(default)]
@@ -276,6 +278,8 @@ pub struct GeminiStatus {
     pub models: Vec<String>,
     pub current_model: Option<String>,
     pub quota: QuotaState,
+    #[serde(default)]
+    pub active_account: Option<String>,
     #[serde(default)]
     pub account_tier: Option<String>,
     #[serde(default)]

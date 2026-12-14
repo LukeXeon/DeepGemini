@@ -565,7 +565,26 @@ impl GeminiHandle {
     ) -> (GeminiHandle, tmpsc::UnboundedReceiver<Event>) {
         let (tx, rx) = mpsc::channel();
         let (etx, erx) = tmpsc::unbounded_channel();
-        let cache = load_runtime_cache();
+        let mut cache = load_runtime_cache();
+        let detected_account = super::account::detect_active_account_alias();
+        let mut account_switched_at_boot = false;
+        if let Some(ref active) = detected_account {
+            if cache
+                .active_account
+                .as_deref()
+                .is_some_and(|prev| prev != active)
+            {
+                log::info!(
+                    "Gemini active account changed since last run ({:?} -> {active}); clearing account-scoped cache",
+                    cache.active_account
+                );
+                cache.account_tier = None;
+                cache.quota_details = None;
+                cache.dsh_chat_ids.clear();
+                account_switched_at_boot = true;
+            }
+            cache.active_account = Some(active.clone());
+        }
         let saved_window_pos = Arc::new(Mutex::new(cache.saved_window_pos));
         let hide_guard = Arc::new(AtomicBool::new(keep_hidden));
         let window_ctrl = Arc::new(WindowControl {
@@ -589,6 +608,7 @@ impl GeminiHandle {
                     models: cache.models.clone(),
                     current_model: cache.current_model.clone(),
                     models_synced_at_ms: cache.models_synced_at_ms,
+                    active_account: cache.active_account.clone(),
                     account_tier: cache.account_tier.clone(),
                     quota_details: cache.quota_details.clone(),
                     mcp_config: Some(setup::inspect_registration(DEFAULT_SERVER_NAME)),
@@ -623,7 +643,7 @@ impl GeminiHandle {
                     ready_since: None,
                     idle_since: Some(now),
                     quota_dirty: true,
-                    models_dirty: false,
+                    models_dirty: account_switched_at_boot,
                     last_status_refresh: now - Duration::from_secs(60),
                     last_obs_tick: now,
                     last_quota_sync: None,

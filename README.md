@@ -42,7 +42,7 @@ flowchart TB
 
 ## 安装
 
-使用 macOS 14+、已登录且支持任务模式的 Gemini.app，以及带插件管理器的 DSH。当前组合包 `deepgemini@0.4.1` 声明 `engines.dsh = ^0.2.3-alpha.4`、Node.js `>=24.9.0`。Node.js 还需满足所用 DSH 版本的要求。
+使用 macOS 15+、已登录且支持任务模式的 Gemini.app，以及带插件管理器的 DSH。当前组合包 `deepgemini@0.4.1` 声明 `engines.dsh = ^0.2.3-alpha.4`、Node.js `>=24.9.0`。Node.js 还需满足所用 DSH 版本的要求。
 
 ### 通过 DSH 插件管理器安装
 
