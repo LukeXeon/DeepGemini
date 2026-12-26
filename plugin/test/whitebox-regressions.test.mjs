@@ -507,24 +507,29 @@ test('P1-5: MCP tool call aborted inside coalescing window is skipped without em
   assert.ok(chunks.some(c => c.type === 'text-delta' && c.text.includes('no ghost tool')))
 })
 
-test('P1-6: a failed background app launch reports async ENOENT without crashing DSH', async t => {
+test('P1-6: only a manual start launches DeepGemini; a failed launch reports ENOENT without crashing DSH', async t => {
   const warnings = []
-  const spawn = childProcess.spawn
   const dir = await mkdtemp(join(tmpdir(), 'deepgemini-test-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const app = join(dir, 'DeepGemini.app')
   await mkdir(app)
-  t.mock.method(childProcess, 'spawn', (path, args, options) => {
-    assert.equal(path, '/usr/bin/open')
-    assert.deepEqual(args, ['-g', '-j', '-a', app, '--args', '--background'])
-    return spawn(join(dir, 'missing-open'), [], options)
+  const launches = []
+  const execFile = childProcess.execFile
+  t.mock.method(childProcess, 'execFile', (path, args, options, callback) => {
+    launches.push([path, args])
+    return execFile(path, args, options, callback)
   })
-  const result = await ensureDaemonRunning({
+  const options = {
     daemon: { xpcServiceName: 'test.unavailable', async health() { throw Error('offline') } },
     daemonAppPath: app, timeoutMs: 200,
     logger: { info() {}, warn: msg => warnings.push(msg) },
-  })
+  }
+  assert.deepEqual(await ensureDaemonRunning(options), { online: false, started: false })
+  assert.equal(launches.length, 0, 'automatic callers must not start a stopped DeepGemini')
+
+  const result = await ensureDaemonRunning({ ...options, manual: true })
   assert.equal(result.online, false)
+  assert.deepEqual(launches, [[join(app, 'Contents', 'MacOS', 'deepgemini-daemon'), ['start']]])
   assert.ok(warnings.some(w => w.includes('ENOENT')))
 })
 

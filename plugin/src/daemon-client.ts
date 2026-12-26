@@ -244,10 +244,19 @@ export class DaemonClient {
     if (signal?.aborted) {
       throw createAbortError(signal)
     }
-    const raw = await raceWithSignal(
-      this.getTransport().request(method, JSON.stringify(payload), timeoutMs),
-      signal,
-    )
+    let raw: string
+    try {
+      raw = await raceWithSignal(
+        this.getTransport().request(method, JSON.stringify(payload), timeoutMs),
+        signal,
+      )
+    } catch (err) {
+      // launchd has no such service: the user quit DeepGemini or has not opened it since boot.
+      if (err instanceof Error && err.message.includes('Connection init failed at lookup')) {
+        throw new Error('DeepGemini 未运行，请打开 DeepGemini.app', { cause: err })
+      }
+      throw err
+    }
     return (raw ? JSON.parse(raw) : {}) as T
   }
 

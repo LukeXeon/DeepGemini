@@ -12,9 +12,11 @@ binary="$4"
 if launchctl print "$service" >/dev/null 2>&1; then
   launchctl bootout "$service"
 fi
+# A restart counts as a manual open. `start` enables, registers and starts the
+# job; it fails while launchd still holds the outgoing label.
 registered=0
 for _ in {1..50}; do
-  if launchctl bootstrap "$domain" "$plist" 2>/dev/null; then
+  if "$binary" start 2>/dev/null; then
     registered=1
     break
   fi
@@ -24,8 +26,6 @@ if [[ "$registered" == 0 ]]; then
   echo "Could not register $service from $plist" >&2
   exit 1
 fi
-# A client may already have activated it through MachServices.
-launchctl kickstart "$service" || true
 for _ in {1..40}; do
   if "$binary" ctl health >/dev/null 2>&1; then
     echo "DeepGemini XPC ready ($service)"

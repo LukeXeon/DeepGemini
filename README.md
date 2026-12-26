@@ -64,6 +64,8 @@ dsh plugin --profile web add "file:$PWD/deepgemini-0.4.2.tgz"
 
 首次启动 Web 服务用 `dsh web`。请保留本地安装包，方便 pnpm 重新安装依赖。需要自己生成安装包时，见[开发与验收](#开发与验收)。
 
+**启动与退出**　每次开机后，需要手动打开一次 `~/Applications/DeepGemini.app`，或在控制面板点「启动后台服务」，DSH 不会自动拉起它。从菜单栏退出后，DeepGemini 保持停止，重新登录也不会恢复，直到再次手动打开。双击应用总是交给 LaunchAgent 启动，已在运行时只打开控制面板。
+
 ### 运行组件
 
 仓库根目录就是 DSH 组合包。[package.json](package.json) 声明服务端入口和 Web 客户端，[cordis.patch.yml](cordis.patch.yml) 按包名插入插件。安装后用 `dsh --profile web --dump-config` 检查只有一层 `deepgemini`。配置输出可能包含其他插件的凭据，请勿原样分享。
@@ -153,7 +155,7 @@ sequenceDiagram
     participant P as DSH 插件
     participant H as DeepGemini.app
     participant G as Gemini.app
-    P->>H: 探测 XPC，按需安装或启动
+    P->>H: 探测 XPC，缺少时安装
     P->>H: 登记回环地址和凭据
     H->>H: 发布原生转接器和凭据
     alt 已有匹配记录
@@ -254,6 +256,7 @@ DG="$HOME/Applications/DeepGemini.app/Contents/MacOS/deepgemini-daemon"
 
 | 症状 | 建议操作 |
 | --- | --- |
+| 提示「DeepGemini 未运行」 | 本次开机后还没打开过 DeepGemini，或已从菜单栏退出。打开 `~/Applications/DeepGemini.app` 即可。 |
 | 连接器一直未就绪 | 检查 Gemini 登录、任务模式和 `mcpConfig.error`。确认当前 DSH 实例拥有连接后，可在面板修复，或运行 `"$DG" ctl repair-mcp`。修复会触发重新核验。 |
 | DSH 有工具，Gemini 找不到 | 对比当前成员可用的工具与 Gemini 关联应用保存的工具目录。Gemini 可能缓存工具列表，同一团队成员也可能使用不同的工具范围。 |
 | 请求等待较久 | 看 `scheduler.activeSessions` 和 `activeCard`，必要时用 `"$DG" ctl window show` 查看 Gemini。检查后用 `"$DG" ctl window hide` 停放回后台。 |

@@ -16,6 +16,8 @@ export interface DaemonLaunchOptions {
   daemon: DaemonClient
   daemonAppPath?: string
   timeoutMs?: number
+  /** The user asked to start DeepGemini, e.g. the control panel's start button. */
+  manual?: boolean
   logger?: {
     info(message: string): void
     warn(message: string): void
@@ -36,61 +38,6 @@ async function probeHealth(daemon: DaemonClient, timeoutMs = 2_500): Promise<boo
   } catch {
     return false
   }
-}
-
-function runLaunchctl(args: string[], timeoutMs = 4_000): Promise<boolean> {
-  return new Promise((resolvePromise) => {
-    execFile('/bin/launchctl', args, { timeout: Math.max(200, timeoutMs) }, (err) => {
-      resolvePromise(!err)
-    })
-  })
-}
-
-interface LaunchAgentBootstrapResult {
-  triggered: boolean
-  online: boolean
-}
-
-async function tryBootstrapLaunchAgent(
-  daemon: DaemonClient,
-  deadline: number,
-): Promise<LaunchAgentBootstrapResult> {
-  if (daemon.xpcServiceName !== DEFAULT_XPC_SERVICE_NAME) {
-    return { triggered: false, online: false }
-  }
-  if (!existsSync(LAUNCH_AGENT_PLIST)) {
-    return { triggered: false, online: false }
-  }
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
-  if (uid === undefined) {
-    return { triggered: false, online: false }
-  }
-
-  const remaining = () => deadline - Date.now()
-  if (remaining() <= 0) {
-    return { triggered: false, online: false }
-  }
-
-  const bootOk = await runLaunchctl(
-    ['bootstrap', `gui/${uid}`, LAUNCH_AGENT_PLIST],
-    Math.min(4_000, remaining()),
-  )
-  if (remaining() > 0 && await probeHealth(daemon, Math.min(2_000, remaining()))) {
-    return { triggered: true, online: true }
-  }
-
-  let kickOk = false
-  if (remaining() > 0) {
-    kickOk = await runLaunchctl(
-      ['kickstart', `gui/${uid}/${LABEL}`],
-      Math.min(4_000, remaining()),
-    )
-  }
-  if (remaining() > 0 && await probeHealth(daemon, Math.min(2_500, remaining()))) {
-    return { triggered: true, online: true }
-  }
-
-  return { triggered: bootOk || kickOk, online: false }
 }
 
 // Only used on first activation. The signed .app and its LaunchAgent
@@ -121,8 +68,8 @@ export async function installPackagedDaemon(
 
 /**
  * Ensures `deepgemini-daemon` is reachable over macOS XPC (`io.deepgemini.daemon.xpc`).
- * When the LaunchAgent is registered, the initial XPC `health` probe automatically triggers
- * launchd on-demand activation without manual process spawning or polling.
+ * DeepGemini runs only after the user opens it during the current boot, so automatic callers
+ * only probe (and install a missing helper). `manual` opens it like the user would.
  */
 export function ensureDaemonRunning(options: DaemonLaunchOptions): Promise<DaemonLaunchResult> {
   const serviceKey = options.daemon.xpcServiceName
@@ -152,8 +99,7 @@ async function ensureDaemonRunningImpl(options: DaemonLaunchOptions): Promise<Da
   if (daemon.xpcServiceName !== DEFAULT_XPC_SERVICE_NAME && !options.daemonAppPath) {
     return { online: false, started: false }
   }
-  let launchedTarget: string | undefined
-  if (!options.daemonAppPath && daemon.xpcServiceName === DEFAULT_XPC_SERVICE_NAME && !existsSync(LAUNCH_AGENT_PLIST)) {
+  if (!options.daemonAppPath && !existsSync(LAUNCH_AGENT_PLIST)) {
     try {
       await installPackagedDaemon()
       deadline = Date.now() + totalTimeoutMs
@@ -162,33 +108,20 @@ async function ensureDaemonRunningImpl(options: DaemonLaunchOptions): Promise<Da
       return { online: false, started: false }
     }
   }
-  const bootstrap = await tryBootstrapLaunchAgent(options.daemon, deadline)
-  if (bootstrap.online) {
-    launchedTarget = LAUNCH_AGENT_PLIST
-    options.logger?.info(`deepgemini bootstrapped LaunchAgent: ${LAUNCH_AGENT_PLIST}`)
-    return { online: true, started: true, target: launchedTarget }
+  const app = options.daemonAppPath ? resolve(options.daemonAppPath) : join(USER_APPS, 'DeepGemini.app')
+  if (!options.manual) {
+    options.logger?.info(`DeepGemini is not running. Open ${app} to start it.`)
+    return { online: false, started: false }
   }
-  if (bootstrap.triggered) {
-    launchedTarget = LAUNCH_AGENT_PLIST
-    options.logger?.info(
-      `deepgemini triggered LaunchAgent (${LAUNCH_AGENT_PLIST}); waiting for XPC readiness`,
-    )
-  } else {
-    const app = options.daemonAppPath ? resolve(options.daemonAppPath) : join(USER_APPS, 'DeepGemini.app')
-    if (!existsSync(app)) {
-      options.logger?.warn(
-        'DeepGemini helper is unavailable. Reinstall the plugin to restore it.',
-      )
-      return { online: false, started: false }
-    }
-    launchedTarget = app
-    options.logger?.info(`deepgemini auto-starting daemon: ${app}`)
-    const child = childProcess.spawn('/usr/bin/open', ['-g', '-j', '-a', app, '--args', '--background'], {
-      detached: true, stdio: 'ignore',
-    })
-    child.on('error', err => options.logger?.warn(`deepgemini failed to launch daemon: ${String(err)}`))
-    child.unref()
+  if (!existsSync(app)) {
+    options.logger?.warn('DeepGemini helper is unavailable. Reinstall the plugin to restore it.')
+    return { online: false, started: false }
   }
+  const launchedTarget = app
+  options.logger?.info(`deepgemini starting daemon: ${app}`)
+  childProcess.execFile(join(app, 'Contents', 'MacOS', 'deepgemini-daemon'), ['start'], { timeout: 10_000 }, err => {
+    if (err) options.logger?.warn(`deepgemini failed to start daemon: ${String(err)}`)
+  })
 
   while (Date.now() < deadline) {
     const sleepMs = Math.min(300, Math.max(0, remaining()))

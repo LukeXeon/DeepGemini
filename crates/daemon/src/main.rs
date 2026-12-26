@@ -7,6 +7,9 @@ mod types;
 
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions, TryLockError};
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +32,11 @@ thread_local! {
     /// Virtual display owner pinned strictly to the macOS main thread.
     static VIRTUAL_DISPLAY_OWNER: RefCell<Option<VirtualDisplayOwner>> = const { RefCell::new(None) };
 }
+
+const LAUNCH_AGENT_LABEL: &str = "io.deepgemini.daemon";
+
+/// Set by the menu's quit item, as opposed to launchd or a signal stopping the job.
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 struct ManagedState {
     app_state: Arc<AppState>,
@@ -166,6 +174,124 @@ fn run_ctl_cli(args: &[String]) -> i32 {
             }
         }
     })
+}
+
+/// launchd sets `XPC_SERVICE_NAME` to the job label. Finder, `open` and shells set other values.
+fn is_launch_agent_job(xpc_service_name: Option<&str>) -> bool {
+    xpc_service_name == Some(LAUNCH_AGENT_LABEL)
+}
+
+/// launchd routes the XPC MachService only to its own job, so any other launch must not take
+/// the instance lock. A manual open starts the job and shows its control panel; a background
+/// launch only reaches a job the user already opened during this boot.
+fn hand_off_to_launch_agent(manual: bool) {
+    if !manual && !opened_this_boot() {
+        log::info!("DeepGemini has not been opened since boot; ignoring background launch");
+        return;
+    }
+    if !open_manually() {
+        log::error!("failed to start LaunchAgent {LAUNCH_AGENT_LABEL}");
+        return;
+    }
+    if manual {
+        let _ = run_ctl_cli(&["panel".to_string()]);
+    }
+}
+
+/// Record a manual open for this boot, then load and start the LaunchAgent.
+/// Returns whether launchd has the job loaded.
+fn open_manually() -> bool {
+    if let Err(e) = record_manual_start() {
+        log::error!("failed to record manual start: {e}");
+        return false;
+    }
+    let (domain, service) = launch_agent_target();
+    launchctl(&["enable", &service]);
+    if !launchctl(&["print", &service]) {
+        let plist = types::home_dir()
+            .join("Library/LaunchAgents")
+            .join(format!("{LAUNCH_AGENT_LABEL}.plist"));
+        launchctl(&["bootstrap", &domain, &plist.to_string_lossy()]);
+    }
+    if !launchctl(&["print", &service]) {
+        return false;
+    }
+    // A running job ignores kickstart without -k.
+    launchctl(&["kickstart", &service]);
+    true
+}
+
+/// Keep DeepGemini stopped until the next manual open, including across logins.
+fn stop_launch_agent() {
+    let (_, service) = launch_agent_target();
+    launchctl(&["disable", &service]);
+    // bootout terminates this job. Detach it so launchd's process-group cleanup cannot cancel it.
+    let spawned = Command::new("/bin/launchctl")
+        .args(["bootout", &service])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+    if let Err(e) = spawned {
+        log::error!("failed to unload LaunchAgent {service}: {e}");
+    }
+}
+
+fn launch_agent_target() -> (String, String) {
+    let domain = format!("gui/{}", unsafe { libc::getuid() });
+    let service = format!("{domain}/{LAUNCH_AGENT_LABEL}");
+    (domain, service)
+}
+
+fn manual_start_path() -> std::path::PathBuf {
+    types::data_dir().join("manual-start")
+}
+
+fn record_manual_start() -> std::io::Result<()> {
+    let boot = boot_session_id()
+        .ok_or_else(|| std::io::Error::other("kern.bootsessionuuid is unavailable"))?;
+    fs::create_dir_all(types::data_dir())?;
+    fs::write(manual_start_path(), boot)
+}
+
+/// DeepGemini runs only after the user opens it during the current boot.
+fn opened_this_boot() -> bool {
+    let Some(boot) = boot_session_id() else {
+        return false;
+    };
+    fs::read_to_string(manual_start_path()).is_ok_and(|recorded| recorded.trim() == boot)
+}
+
+fn boot_session_id() -> Option<String> {
+    let mut buf = [0u8; 64];
+    let mut len = buf.len();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let id = std::str::from_utf8(&buf[..len])
+        .ok()?
+        .trim_end_matches('\0')
+        .trim();
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+fn launchctl(args: &[&str]) -> bool {
+    Command::new("/bin/launchctl")
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Acquire a non-blocking exclusive file lock on `~/.deepgemini/daemon.lock` so concurrent
@@ -316,10 +442,26 @@ fn main() {
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
+    // Scripts and the plugin's start button open DeepGemini without showing the panel.
+    if cli_args.get(1).map(String::as_str) == Some("start") {
+        std::process::exit(i32::from(!open_manually()));
+    }
+
     let background_launch = cli_args.iter().any(|a| a == "--background")
         || std::env::var("DEEPGEMINI_BACKGROUND")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+
+    if !is_launch_agent_job(std::env::var("XPC_SERVICE_NAME").ok().as_deref()) {
+        log::info!("not started by {LAUNCH_AGENT_LABEL}; handing off to the LaunchAgent");
+        hand_off_to_launch_agent(!background_launch);
+        return;
+    }
+    if !opened_this_boot() {
+        log::info!("DeepGemini has not been opened since boot; unloading {LAUNCH_AGENT_LABEL}");
+        stop_launch_agent();
+        return;
+    }
 
     let instance_lock = match acquire_instance_lock() {
         Ok(Some(lock)) => lock,
@@ -544,7 +686,11 @@ fn main() {
                     "show_gemini" => tray_state.set_window_visibility_async(true),
                     "hide_gemini" => tray_state.set_window_visibility_async(false),
                     "restart_gemini" => tray_state.gemini.restart(),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let _ = fs::remove_file(manual_start_path());
+                        QUIT_REQUESTED.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -594,8 +740,34 @@ fn main() {
             VIRTUAL_DISPLAY_OWNER.with(|slot| {
                 drop(slot.borrow_mut().take());
             });
+            // Without unloading, the next XPC message from any DSH instance relaunches the job.
+            if QUIT_REQUESTED.load(Ordering::SeqCst) {
+                stop_launch_agent();
+            }
             let _ = &instance_lock;
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_launch_agent_job_serves_xpc() {
+        assert!(is_launch_agent_job(Some("io.deepgemini.daemon")));
+        assert!(!is_launch_agent_job(Some(
+            "application.io.deepgemini.daemon.236348213.236348231"
+        )));
+        assert!(!is_launch_agent_job(Some("0")));
+        assert!(!is_launch_agent_job(None));
+    }
+
+    #[test]
+    fn boot_session_id_is_stable_within_a_boot() {
+        let id = boot_session_id().expect("kern.bootsessionuuid");
+        assert_eq!(id.len(), 36);
+        assert_eq!(boot_session_id().as_deref(), Some(id.as_str()));
+    }
 }

@@ -74,23 +74,23 @@ test('Native reload waits for launchd to release the old label, then probes XPC 
 echo "$*" >> "$HOME/calls"
 case "$1" in
   print|bootout) exit 0 ;;
-  bootstrap)
-    [[ -e "$HOME/fail" ]] && exit 1
-    [[ -e "$HOME/exited" ]] && exit 0
-    touch "$HOME/exited"
-    exit 1 ;;
-  kickstart) [[ "$2" != "-k" ]] ;;
 esac`)
   const plist = join(home, 'test.plist')
   writeFileSync(plist, '')
-  const bin = stub('daemon', 'echo "$*" >> "$HOME/calls"')
+  // `start` fails until launchd releases the outgoing label.
+  const bin = stub('daemon', `
+echo "$*" >> "$HOME/calls"
+[[ "$1" == start ]] || exit 0
+[[ -e "$HOME/fail" ]] && exit 1
+[[ -e "$HOME/exited" ]] && exit 0
+touch "$HOME/exited"
+exit 1`)
   const run = () => execFileSync('/bin/bash', [script, 'gui/123', 'test', plist, bin], {
     env: { HOME: home, PATH: home + ':/usr/bin:/bin' }, stdio: 'pipe',
   })
   assert.match(run().toString(), /XPC ready/)
   assert.deepEqual(readFileSync(join(home, 'calls'), 'utf8').trim().split('\n'), [
-    'print gui/123/test', 'bootout gui/123/test', 'bootstrap gui/123 ' + plist,
-    'bootstrap gui/123 ' + plist, 'kickstart gui/123/test', 'ctl health',
+    'print gui/123/test', 'bootout gui/123/test', 'start', 'start', 'ctl health',
   ])
   writeFileSync(join(home, 'fail'), '')
   assert.throws(run, /Could not register/)

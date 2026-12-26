@@ -419,6 +419,7 @@ export function apply(ctx: DshContext, rawConfig: PluginConfig = {}): void {
             daemon,
             daemonAppPath: config.daemonAppPath,
             logger: ctx.logger,
+            manual: true,
           })
           return res.online
         },
