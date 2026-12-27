@@ -64,7 +64,7 @@ dsh plugin --profile web add "file:$PWD/deepgemini-0.4.3.tgz"
 
 首次启动 Web 服务用 `dsh web`。请保留本地安装包，方便 pnpm 重新安装依赖。需要自己生成安装包时，见[开发与验收](#开发与验收)。
 
-**启动与退出**　每次开机后，需要手动打开一次 `~/Applications/DeepGemini.app`，或在控制面板点「启动后台服务」，DSH 不会自动拉起它。从菜单栏退出后，DeepGemini 保持停止，重新登录也不会恢复，直到再次手动打开。双击应用总是交给 LaunchAgent 启动，已在运行时只打开控制面板。
+**启动与退出**　首次安装插件时会自动安装并启动 DeepGemini。之后每次开机，需要手动打开一次 `~/Applications/DeepGemini.app`，或在控制面板点「启动后台服务」，DSH 不会自动拉起它。从菜单栏退出后，DeepGemini 保持停止，重新登录也不会恢复，直到再次手动打开。双击应用总是交给 LaunchAgent 启动，已在运行时只打开控制面板。
 
 ### 运行组件
 

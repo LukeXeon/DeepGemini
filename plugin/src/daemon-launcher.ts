@@ -69,7 +69,7 @@ export async function installPackagedDaemon(
 /**
  * Ensures `deepgemini-daemon` is reachable over macOS XPC (`io.deepgemini.daemon.xpc`).
  * DeepGemini runs only after the user opens it during the current boot, so automatic callers
- * only probe (and install a missing helper). `manual` opens it like the user would.
+ * only probe, or install and start a missing helper. `manual` opens it like the user would.
  */
 export function ensureDaemonRunning(options: DaemonLaunchOptions): Promise<DaemonLaunchResult> {
   const serviceKey = options.daemon.xpcServiceName
@@ -99,9 +99,12 @@ async function ensureDaemonRunningImpl(options: DaemonLaunchOptions): Promise<Da
   if (daemon.xpcServiceName !== DEFAULT_XPC_SERVICE_NAME && !options.daemonAppPath) {
     return { online: false, started: false }
   }
+  // Installing the helper is the user's first open, so it starts right away.
+  let manual = options.manual
   if (!options.daemonAppPath && !existsSync(LAUNCH_AGENT_PLIST)) {
     try {
       await installPackagedDaemon()
+      manual = true
       deadline = Date.now() + totalTimeoutMs
     } catch (err) {
       options.logger?.warn('DeepGemini could not install its bundled helper: ' + String(err))
@@ -109,7 +112,7 @@ async function ensureDaemonRunningImpl(options: DaemonLaunchOptions): Promise<Da
     }
   }
   const app = options.daemonAppPath ? resolve(options.daemonAppPath) : join(USER_APPS, 'DeepGemini.app')
-  if (!options.manual) {
+  if (!manual) {
     options.logger?.info(`DeepGemini is not running. Open ${app} to start it.`)
     return { online: false, started: false }
   }
