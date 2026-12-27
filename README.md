@@ -42,7 +42,7 @@ flowchart TB
 
 ## 安装
 
-使用 macOS 15+、已登录且支持任务模式的 Gemini.app，以及带插件管理器的 DSH。当前组合包 `deepgemini@0.4.4` 声明 `engines.dsh = ^0.2.3-alpha.4 || ^0.3.0-rc.4`、Node.js `>=24.9.0`。Node.js 还需满足所用 DSH 版本的要求。
+使用 macOS 15+、已登录且支持任务模式的 Gemini.app，以及带插件管理器的 DSH。当前组合包 `deepgemini@0.4.5` 声明 `engines.dsh = ^0.2.3-alpha.4 || ^0.3.0-rc.4`、Node.js `>=24.9.0`。Node.js 还需满足所用 DSH 版本的要求。
 
 ### 通过 DSH 插件管理器安装
 
@@ -59,7 +59,7 @@ flowchart TB
 在插件管理器里输入本地 `.tgz` 的绝对路径，或从安装包所在目录运行以下命令。预编译包已包含原生组件，CPU 架构须与运行 DSH 的 Node.js 一致。
 
 ```bash
-dsh plugin --profile web add "file:$PWD/deepgemini-0.4.4.tgz"
+dsh plugin --profile web add "file:$PWD/deepgemini-0.4.5.tgz"
 ```
 
 首次启动 Web 服务用 `dsh web`。请保留本地安装包，方便 pnpm 重新安装依赖。需要自己生成安装包时，见[开发与验收](#开发与验收)。
@@ -274,7 +274,7 @@ DG="$HOME/Applications/DeepGemini.app/Contents/MacOS/deepgemini-daemon"
 ```bash
 pnpm install --frozen-lockfile
 pnpm pack --pack-destination artifacts
-./scripts/test-package.sh artifacts/deepgemini-0.4.4.tgz
+./scripts/test-package.sh artifacts/deepgemini-0.4.5.tgz
 ```
 
 - **链接本地源码**　构建后运行 `dsh plugin --profile web add "link:$PWD"`。链接目标是含 `dsh.bundle` 的根目录。已经安装 Git 或压缩包版本时，修改本地源码不会自动更新那份安装。
