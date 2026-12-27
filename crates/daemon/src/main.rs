@@ -182,29 +182,22 @@ fn is_launch_agent_job(xpc_service_name: Option<&str>) -> bool {
 }
 
 /// launchd routes the XPC MachService only to its own job, so any other launch must not take
-/// the instance lock. A manual open starts the job and shows its control panel; a background
-/// launch only reaches a job the user already opened during this boot.
+/// the instance lock. A manual open starts the job and shows its control panel. DSH reaches the
+/// job through launchd, so a background launch must not undo a quit.
 fn hand_off_to_launch_agent(manual: bool) {
-    if !manual && !opened_this_boot() {
-        log::info!("DeepGemini has not been opened since boot; ignoring background launch");
+    if !manual {
+        log::info!("ignoring background launch outside {LAUNCH_AGENT_LABEL}");
         return;
     }
     if !open_manually() {
         log::error!("failed to start LaunchAgent {LAUNCH_AGENT_LABEL}");
         return;
     }
-    if manual {
-        let _ = run_ctl_cli(&["panel".to_string()]);
-    }
+    let _ = run_ctl_cli(&["panel".to_string()]);
 }
 
-/// Record a manual open for this boot, then load and start the LaunchAgent.
-/// Returns whether launchd has the job loaded.
+/// Re-enable, load and start the LaunchAgent. Returns whether launchd has the job loaded.
 fn open_manually() -> bool {
-    if let Err(e) = record_manual_start() {
-        log::error!("failed to record manual start: {e}");
-        return false;
-    }
     let (domain, service) = launch_agent_target();
     launchctl(&["enable", &service]);
     if !launchctl(&["print", &service]) {
@@ -242,47 +235,6 @@ fn launch_agent_target() -> (String, String) {
     let domain = format!("gui/{}", unsafe { libc::getuid() });
     let service = format!("{domain}/{LAUNCH_AGENT_LABEL}");
     (domain, service)
-}
-
-fn manual_start_path() -> std::path::PathBuf {
-    types::data_dir().join("manual-start")
-}
-
-fn record_manual_start() -> std::io::Result<()> {
-    let boot = boot_session_id()
-        .ok_or_else(|| std::io::Error::other("kern.bootsessionuuid is unavailable"))?;
-    fs::create_dir_all(types::data_dir())?;
-    fs::write(manual_start_path(), boot)
-}
-
-/// DeepGemini runs only after the user opens it during the current boot.
-fn opened_this_boot() -> bool {
-    let Some(boot) = boot_session_id() else {
-        return false;
-    };
-    fs::read_to_string(manual_start_path()).is_ok_and(|recorded| recorded.trim() == boot)
-}
-
-fn boot_session_id() -> Option<String> {
-    let mut buf = [0u8; 64];
-    let mut len = buf.len();
-    let rc = unsafe {
-        libc::sysctlbyname(
-            c"kern.bootsessionuuid".as_ptr(),
-            buf.as_mut_ptr().cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if rc != 0 {
-        return None;
-    }
-    let id = std::str::from_utf8(&buf[..len])
-        .ok()?
-        .trim_end_matches('\0')
-        .trim();
-    (!id.is_empty()).then(|| id.to_string())
 }
 
 fn launchctl(args: &[&str]) -> bool {
@@ -455,11 +407,6 @@ fn main() {
     if !is_launch_agent_job(std::env::var("XPC_SERVICE_NAME").ok().as_deref()) {
         log::info!("not started by {LAUNCH_AGENT_LABEL}; handing off to the LaunchAgent");
         hand_off_to_launch_agent(!background_launch);
-        return;
-    }
-    if !opened_this_boot() {
-        log::info!("DeepGemini has not been opened since boot; unloading {LAUNCH_AGENT_LABEL}");
-        stop_launch_agent();
         return;
     }
 
@@ -687,7 +634,6 @@ fn main() {
                     "hide_gemini" => tray_state.set_window_visibility_async(false),
                     "restart_gemini" => tray_state.gemini.restart(),
                     "quit" => {
-                        let _ = fs::remove_file(manual_start_path());
                         QUIT_REQUESTED.store(true, Ordering::SeqCst);
                         app.exit(0);
                     }
@@ -762,12 +708,5 @@ mod tests {
         )));
         assert!(!is_launch_agent_job(Some("0")));
         assert!(!is_launch_agent_job(None));
-    }
-
-    #[test]
-    fn boot_session_id_is_stable_within_a_boot() {
-        let id = boot_session_id().expect("kern.bootsessionuuid");
-        assert_eq!(id.len(), 36);
-        assert_eq!(boot_session_id().as_deref(), Some(id.as_str()));
     }
 }

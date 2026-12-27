@@ -68,8 +68,9 @@ export async function installPackagedDaemon(
 
 /**
  * Ensures `deepgemini-daemon` is reachable over macOS XPC (`io.deepgemini.daemon.xpc`).
- * DeepGemini runs only after the user opens it during the current boot, so automatic callers
- * only probe, or install and start a missing helper. `manual` opens it like the user would.
+ * The health probe starts the LaunchAgent on demand. After a quit from the menu bar the job stays
+ * disabled, so automatic callers only probe, or install and start a missing helper. `manual` opens
+ * it like the user would.
  */
 export function ensureDaemonRunning(options: DaemonLaunchOptions): Promise<DaemonLaunchResult> {
   const serviceKey = options.daemon.xpcServiceName
