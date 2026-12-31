@@ -507,7 +507,7 @@ test('P1-5: MCP tool call aborted inside coalescing window is skipped without em
   assert.ok(chunks.some(c => c.type === 'text-delta' && c.text.includes('no ghost tool')))
 })
 
-test('P1-6: only a manual start launches DeepGemini; a failed launch reports ENOENT without crashing DSH', async t => {
+test('P1-6: an offline DeepGemini is started through the app; a failed launch reports ENOENT without crashing DSH', async t => {
   const warnings = []
   const dir = await mkdtemp(join(tmpdir(), 'deepgemini-test-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -524,10 +524,7 @@ test('P1-6: only a manual start launches DeepGemini; a failed launch reports ENO
     daemonAppPath: app, timeoutMs: 200,
     logger: { info() {}, warn: msg => warnings.push(msg) },
   }
-  assert.deepEqual(await ensureDaemonRunning(options), { online: false, started: false })
-  assert.equal(launches.length, 0, 'automatic callers must not start a stopped DeepGemini')
-
-  const result = await ensureDaemonRunning({ ...options, manual: true })
+  const result = await ensureDaemonRunning(options)
   assert.equal(result.online, false)
   assert.deepEqual(launches, [[join(app, 'Contents', 'MacOS', 'deepgemini-daemon'), ['start']]])
   assert.ok(warnings.some(w => w.includes('ENOENT')))

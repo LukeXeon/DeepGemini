@@ -49,6 +49,12 @@ export function apply(ctx: DshContext, rawConfig: PluginConfig = {}): void {
     ? undefined
     : join(DATA_DIR, 'token_usage.json')
   const daemon = new DaemonClient(process.env.DEEPGEMINI_XPC_SERVICE)
+  if (config.autoStartDaemon) {
+    daemon.setEnsureDaemon(async () => {
+      const res = await ensureDaemonRunning({ daemon, daemonAppPath: config.daemonAppPath, logger: ctx.logger })
+      return res.online
+    })
+  }
   const token = randomBytes(24).toString('hex')
   const turnBridge = new TurnBridgeRegistry(ctx.logger)
   const tokenTracker = new TokenUsageTracker({ storagePath: defaultTokenUsagePath })
@@ -419,7 +425,6 @@ export function apply(ctx: DshContext, rawConfig: PluginConfig = {}): void {
             daemon,
             daemonAppPath: config.daemonAppPath,
             logger: ctx.logger,
-            manual: true,
           })
           return res.online
         },

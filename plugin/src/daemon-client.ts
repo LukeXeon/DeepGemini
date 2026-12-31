@@ -177,6 +177,7 @@ export class DaemonClient {
   private readonly serviceName: string
   private transport: XpcTransport | null
   private expectedEndpoint?: () => string | undefined
+  private ensureDaemon?: () => Promise<boolean>
 
   constructor(serviceNameOrTransport?: string | XpcTransport) {
     if (typeof serviceNameOrTransport === 'object' && serviceNameOrTransport !== null) {
@@ -194,6 +195,11 @@ export class DaemonClient {
 
   requireMcpEndpoint(endpoint: () => string | undefined): void {
     this.expectedEndpoint = endpoint
+  }
+
+  /** Starts DeepGemini on demand when a user sends a turn to it. */
+  setEnsureDaemon(ensure: () => Promise<boolean>): void {
+    this.ensureDaemon = ensure
   }
 
   // registerMcp publishes the address before the native UI has verified it.
@@ -407,6 +413,7 @@ export class DaemonClient {
   }
 
   async *sendTurnStream(payload: SendTurnPayload, signal?: AbortSignal): AsyncIterable<DaemonStreamEvent> {
+    if (this.ensureDaemon) await this.ensureDaemon().catch(() => false)
     if (payload.text.startsWith('<dsh-turn sid=')) await this.waitForConnector(signal)
     if (signal?.aborted) {
       throw createAbortError(signal)

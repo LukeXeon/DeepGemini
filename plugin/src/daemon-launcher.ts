@@ -16,8 +16,6 @@ export interface DaemonLaunchOptions {
   daemon: DaemonClient
   daemonAppPath?: string
   timeoutMs?: number
-  /** The user asked to start DeepGemini, e.g. the control panel's start button. */
-  manual?: boolean
   logger?: {
     info(message: string): void
     warn(message: string): void
@@ -68,9 +66,8 @@ export async function installPackagedDaemon(
 
 /**
  * Ensures `deepgemini-daemon` is reachable over macOS XPC (`io.deepgemini.daemon.xpc`).
- * The health probe starts the LaunchAgent on demand. After a quit from the menu bar the job stays
- * disabled, so automatic callers only probe, or install and start a missing helper. `manual` opens
- * it like the user would.
+ * The health probe starts the LaunchAgent on demand. After a quit the job is unloaded, so this
+ * installs a missing helper and starts the job through the app like the user would.
  */
 export function ensureDaemonRunning(options: DaemonLaunchOptions): Promise<DaemonLaunchResult> {
   const serviceKey = options.daemon.xpcServiceName
@@ -100,12 +97,9 @@ async function ensureDaemonRunningImpl(options: DaemonLaunchOptions): Promise<Da
   if (daemon.xpcServiceName !== DEFAULT_XPC_SERVICE_NAME && !options.daemonAppPath) {
     return { online: false, started: false }
   }
-  // Installing the helper is the user's first open, so it starts right away.
-  let manual = options.manual
   if (!options.daemonAppPath && !existsSync(LAUNCH_AGENT_PLIST)) {
     try {
       await installPackagedDaemon()
-      manual = true
       deadline = Date.now() + totalTimeoutMs
     } catch (err) {
       options.logger?.warn('DeepGemini could not install its bundled helper: ' + String(err))
@@ -113,10 +107,6 @@ async function ensureDaemonRunningImpl(options: DaemonLaunchOptions): Promise<Da
     }
   }
   const app = options.daemonAppPath ? resolve(options.daemonAppPath) : join(USER_APPS, 'DeepGemini.app')
-  if (!manual) {
-    options.logger?.info(`DeepGemini is not running. Open ${app} to start it.`)
-    return { online: false, started: false }
-  }
   if (!existsSync(app)) {
     options.logger?.warn('DeepGemini helper is unavailable. Reinstall the plugin to restore it.')
     return { online: false, started: false }

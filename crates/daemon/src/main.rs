@@ -9,7 +9,6 @@ use std::cell::RefCell;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,9 +33,6 @@ thread_local! {
 }
 
 const LAUNCH_AGENT_LABEL: &str = "io.deepgemini.daemon";
-
-/// Set by the menu's quit item, as opposed to launchd or a signal stopping the job.
-static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 struct ManagedState {
     app_state: Arc<AppState>,
@@ -214,20 +210,25 @@ fn open_manually() -> bool {
     true
 }
 
-/// Unload the LaunchAgent for the rest of this login, so DSH cannot activate it. The next login
-/// loads it again and DSH can start DeepGemini on demand.
+/// Unload the LaunchAgent for the rest of this login, so nothing can restart DeepGemini by
+/// itself. DSH starts it again on demand or a manual open starts it. The next login loads it again.
 fn stop_launch_agent() {
     let (_, service) = launch_agent_target();
     // bootout terminates this job. Detach it so launchd's process-group cleanup cannot cancel it.
-    let spawned = Command::new("/bin/launchctl")
+    match Command::new("/bin/launchctl")
         .args(["bootout", &service])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0)
-        .spawn();
-    if let Err(e) = spawned {
-        log::error!("failed to unload LaunchAgent {service}: {e}");
+        .spawn()
+    {
+        Ok(mut child) => {
+            // Let launchd remove this job before the process exits so a restart script's `start`
+            // cannot run into our later bootout.
+            let _ = child.wait();
+        }
+        Err(e) => log::error!("failed to unload LaunchAgent {service}: {e}"),
     }
 }
 
@@ -633,10 +634,7 @@ fn main() {
                     "show_gemini" => tray_state.set_window_visibility_async(true),
                     "hide_gemini" => tray_state.set_window_visibility_async(false),
                     "restart_gemini" => tray_state.gemini.restart(),
-                    "quit" => {
-                        QUIT_REQUESTED.store(true, Ordering::SeqCst);
-                        app.exit(0);
-                    }
+                    "quit" => app.exit(0),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -686,10 +684,9 @@ fn main() {
             VIRTUAL_DISPLAY_OWNER.with(|slot| {
                 drop(slot.borrow_mut().take());
             });
-            // Without unloading, the next XPC message from any DSH instance relaunches the job.
-            if QUIT_REQUESTED.load(Ordering::SeqCst) {
-                stop_launch_agent();
-            }
+            // Any graceful exit (tray quit, signals, a manual kill) stops it until DSH or the
+            // user starts it again. Crashes skip this handler and KeepAlive restarts the job.
+            stop_launch_agent();
             let _ = &instance_lock;
         }
         _ => {}
