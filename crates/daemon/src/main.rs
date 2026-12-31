@@ -214,10 +214,10 @@ fn open_manually() -> bool {
     true
 }
 
-/// Keep DeepGemini stopped until the next manual open, including across logins.
+/// Unload the LaunchAgent for the rest of this login, so DSH cannot activate it. The next login
+/// loads it again and DSH can start DeepGemini on demand.
 fn stop_launch_agent() {
     let (_, service) = launch_agent_target();
-    launchctl(&["disable", &service]);
     // bootout terminates this job. Detach it so launchd's process-group cleanup cannot cancel it.
     let spawned = Command::new("/bin/launchctl")
         .args(["bootout", &service])
